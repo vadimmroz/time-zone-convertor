@@ -15,6 +15,7 @@ import { CSS } from "@dnd-kit/utilities";
 
 const { Option } = Select;
 const LOCAL_STORAGE_KEY = "multiTimezoneColumns";
+const LOCAL_STORAGE_PIN_KEY = "multiTimezonePinnedId";
 
 interface Column {
   id: string;
@@ -77,7 +78,9 @@ const SortableCard: React.FC<{
   index: number;
   onTimeChange: (id: string, value: string) => void;
   onRemove: (id: string) => void;
-}> = ({ col, onTimeChange, onRemove }) => {
+  onPin: (id: string) => void;
+  isPinned: boolean;
+}> = ({ col, onTimeChange, onRemove, onPin, isPinned }) => {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: col.id });
   const style: React.CSSProperties = {
@@ -131,38 +134,43 @@ const SortableCard: React.FC<{
             <span style={{ fontSize: 20, flexShrink: 0 }}>{zoneFlagMap[col.zone] ?? ""}</span>
             <span>{col.zone}</span>
           </div>
-          <Button
-            size="small"
-            {...attributes}
-            {...listeners}
-            style={{ cursor: "grab", padding: "4px 8px" }}
-          >
-            <span
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(2, 4px)",
-                gridAutoRows: "4px",
-                gap: "2px",
-                width: 11,
-                height: 15,
-                alignItems: "center",
-                justifyItems: "center",
-              }}
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Button size="small" onClick={() => onPin(col.id)}>
+              <span style={{ fontSize: 14 }}>{isPinned ? "📌" : "📍"}</span>
+            </Button>
+            <Button
+              size="small"
+              {...attributes}
+              {...listeners}
+              style={{ cursor: "grab", padding: "4px 8px" }}
             >
-              {Array.from({ length: 6 }).map((_, i) => (
-                <span
-                  key={i}
-                  style={{
-                    width: 3,
-                    height: 3,
-                    borderRadius: "50%",
-                    background: "#555",
-                    display: "block",
-                  }}
-                />
-              ))}
-            </span>
-          </Button>
+              <span
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(2, 4px)",
+                  gridAutoRows: "4px",
+                  gap: "2px",
+                  width: 11,
+                  height: 15,
+                  alignItems: "center",
+                  justifyItems: "center",
+                }}
+              >
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <span
+                    key={i}
+                    style={{
+                      width: 3,
+                      height: 3,
+                      borderRadius: "50%",
+                      background: "#555",
+                      display: "block",
+                    }}
+                  />
+                ))}
+              </span>
+            </Button>
+          </div>
         </div>
         <div style={{ marginTop: 6 }}>
           <Clock time={col.time} />
@@ -184,16 +192,26 @@ const SortableCard: React.FC<{
 const MultiTimezoneConverter: React.FC = () => {
   const [columns, setColumns] = useState<Column[]>([]);
   const [selectedZone, setSelectedZone] = useState<string>(allTimeZones[0]);
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
+  const [autoNow, setAutoNow] = useState<boolean>(false);
 
   // Завантаження колонок з localStorage
   useEffect(() => {
     const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (saved) setColumns(JSON.parse(saved) as Column[]);
+    const savedPinned = localStorage.getItem(LOCAL_STORAGE_PIN_KEY);
+    if (savedPinned) setPinnedId(savedPinned);
   }, []);
 
   const saveColumns = (newColumns: Column[]) => {
     setColumns(newColumns);
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(newColumns));
+  };
+
+  const savePinnedId = (id: string | null) => {
+    setPinnedId(id);
+    if (id) localStorage.setItem(LOCAL_STORAGE_PIN_KEY, id);
+    else localStorage.removeItem(LOCAL_STORAGE_PIN_KEY);
   };
 
   const addColumn = () => {
@@ -206,9 +224,11 @@ const MultiTimezoneConverter: React.FC = () => {
   const removeColumn = (id: string) => {
     const newColumns = columns.filter((c) => c.id !== id);
     saveColumns(newColumns);
+    if (pinnedId === id) savePinnedId(null);
   };
 
   const handleTimeChange = (id: string, value: string) => {
+    setAutoNow(false);
     const changedColumn = columns.find((c) => c.id === id);
     if (!changedColumn) return;
 
@@ -237,6 +257,7 @@ const MultiTimezoneConverter: React.FC = () => {
     });
 
     saveColumns(newColumns);
+    setAutoNow(true);
   };
 
   const sensors = useSensors(useSensor(PointerSensor));
@@ -252,6 +273,37 @@ const MultiTimezoneConverter: React.FC = () => {
     const newColumns = arrayMove(columns, oldIndex, newIndex);
     saveColumns(newColumns);
   };
+
+  const handlePinToggle = (id: string) => {
+    savePinnedId(pinnedId === id ? null : id);
+  };
+
+  useEffect(() => {
+    if (!autoNow) return;
+    const intervalId = window.setInterval(() => {
+      const userZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const now = moment.tz(userZone);
+      setColumns((prev) => {
+        const newColumns = prev.map((c) => ({
+          ...c,
+          time: now.clone().tz(c.zone).format("HH:mm"),
+        }));
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(newColumns));
+        return newColumns;
+      });
+    }, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [autoNow]);
+
+  useEffect(() => {
+    const pinned = columns.find((c) => c.id === pinnedId);
+    if (!pinned) {
+      document.title = "Time Zone Converter";
+      return;
+    }
+    const flag = zoneFlagMap[pinned.zone] ?? "";
+    document.title = `${flag} ${pinned.zone} — ${pinned.time}`;
+  }, [columns, pinnedId]);
 
   return (
     <div style={{ padding: 24 }}>
@@ -315,6 +367,8 @@ const MultiTimezoneConverter: React.FC = () => {
                 index={index}
                 onTimeChange={handleTimeChange}
                 onRemove={removeColumn}
+                onPin={handlePinToggle}
+                isPinned={pinnedId === col.id}
               />
             ))}
           </div>
